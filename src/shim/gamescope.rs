@@ -1,5 +1,6 @@
 use crate::config::MergedConfig;
 use crate::hooks;
+use crate::shim::game_type::{self, GameType};
 use crate::shim::launch::{
     binary_arch, direct_command, effective_ld_preload, filter_overlay, find_game_binary,
     gamescope_decision, launch_mode, overlay_to_keep, LaunchMode,
@@ -125,7 +126,19 @@ pub fn handle_gamescope_shim() -> ExitCode {
     }
     let (cli_gamescope_args, command) = parse_gamescope_args(args);
 
-    let stream_target = StreamTarget::detect();
+    let decision = game_type::detect(config.as_ref(), get_app_id(), &command);
+    let game_type = decision.game_type;
+    log_decision(&match game_type {
+        GameType::Vr => format!("VR game ({})", decision.reason),
+        GameType::Flat => format!("flat game ({})", decision.reason),
+    });
+
+    // Stream handling is for a game shown on a flat screen. A VR game draws to
+    // the headset, so the client's desktop size means nothing to it.
+    let stream_target = match game_type {
+        GameType::Vr => None,
+        GameType::Flat => StreamTarget::detect(),
+    };
     let bypass_when_streaming = config
         .as_ref()
         .map(|c| c.stream_bypass_gamescope)
@@ -136,7 +149,7 @@ pub fn handle_gamescope_shim() -> ExitCode {
         stream_target.is_some(),
     );
     // With no game command there is nothing to run directly; keep gamescope.
-    let direct = mode == LaunchMode::Direct && !command.is_empty();
+    let direct = (mode == LaunchMode::Direct || game_type == GameType::Vr) && !command.is_empty();
     // Only a direct launch: under gamescope, -W/-H already set the size.
     let (resolution_args, resolution_applied) = if direct {
         stream_resolution(config.as_ref(), &command, stream_target.as_ref())
@@ -147,6 +160,7 @@ pub fn handle_gamescope_shim() -> ExitCode {
     let mut cmd = if direct {
         direct_launch(
             config.as_ref(),
+            game_type,
             &command,
             stream_target.as_ref(),
             &resolution_args,
@@ -297,13 +311,17 @@ fn stream_resolution(
 /// moves the window to a nested one, so a streamed game is launched bare.
 fn direct_launch(
     config: Option<&MergedConfig>,
+    game_type: GameType,
     command: &[String],
     stream_target: Option<&StreamTarget>,
     resolution_args: &[String],
     debug_enabled: bool,
 ) -> std::process::Command {
     let mut full = direct_command(
-        config.and_then(|c| c.effective_pre_command()),
+        config.and_then(|c| match game_type {
+            GameType::Vr => c.vr_pre_command.as_deref().or(c.effective_pre_command()),
+            GameType::Flat => c.effective_pre_command(),
+        }),
         command,
         config.and_then(|c| c.game_args.as_deref()),
     );
@@ -329,6 +347,7 @@ fn direct_launch(
                 &target.output
             }
         ),
+        None if game_type == GameType::Vr => "launching without gamescope for VR".to_string(),
         None => "gamescope disabled, launching without gamescope".to_string(),
     };
 

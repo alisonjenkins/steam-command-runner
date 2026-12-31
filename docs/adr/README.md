@@ -23,6 +23,7 @@ editing history.
 | [0010](0010-format-on-commit.md) | Format on commit with prek | Accepted |
 | [0011](0011-streamed-games-render-at-client-resolution.md) | Streamed games render at the client's resolution | Accepted |
 | [0012](0012-vr-streamed-games-skip-gamescope.md) | Treat `StreamForOpenVR=1` as a streamed launch | Accepted, pending live test |
+| [0013](0013-tell-vr-launches-from-flat-ones.md) | Tell VR launches from flat ones | Accepted, pending live test |
 
 ## Template
 

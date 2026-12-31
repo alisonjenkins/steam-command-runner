@@ -1,3 +1,4 @@
+pub mod game_type;
 pub mod gamescope;
 pub mod launch;
 pub mod resolution;

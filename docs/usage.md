@@ -137,6 +137,42 @@ not the journal.
 
 Setting `gamescope_enabled = false` for a game also launches it directly, stream or not.
 
+### VR games
+
+A VR game draws to the headset, so it is launched without gamescope and without
+any of the stream handling above. It can also have its own `pre_command`:
+
+```toml
+pre_command = "gamemoderun"
+
+[vr]
+pre_command = "wait-for-steamvr inherit"   # "inherit" is the global pre_command
+```
+
+A game's own `pre_command` still wins, and there `inherit` means the VR one for
+a VR launch. In a gamescope session with `skip_pre_command` on, the VR one still
+runs, but the global and per-game ones are left out, and `inherit` is the
+`pre_command` under `[gamescope]`.
+
+By default a launch counts as VR when Steam lists the game as a VR title,
+SteamVR is already running, the launch is not from Remote Play, and the command
+does not contain `-vrmode none`. To decide it yourself, set this in
+`games/<AppID>.toml`:
+
+```toml
+game_type = "vr"     # or "flat"; the default is "auto"
+```
+
+Set `"vr"` for a game that only runs in VR, so that it counts as VR even when
+SteamVR is not up yet.
+
+The shim log says which it was, and why:
+
+```
+2026-12-31T10:15:35Z app 615120: VR game (game_type is set)
+2026-12-31T10:15:35Z app 615120: launching without gamescope for VR
+```
+
 ### Method 2: Launch Option Generator (Legacy/Alternative)
 You *can* use `steam-command-runner` to generate arguments directly in the launch option string, but this is **not recommended** for general use because it makes launch options messy and harder to maintain.
 
