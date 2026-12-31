@@ -1,6 +1,7 @@
 pub mod installed_games;
 pub mod localconfig;
 pub mod userdata;
+pub mod vr_manifest;
 
 pub use installed_games::{find_installed_games, InstalledGame};
 pub use localconfig::{
@@ -8,3 +9,4 @@ pub use localconfig::{
     set_launch_options, write_localconfig, LocalConfig,
 };
 pub use userdata::{find_user_ids, get_localconfig_path};
+pub use vr_manifest::{vr_app_ids, VrManifestError};
