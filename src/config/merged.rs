@@ -1,6 +1,6 @@
 use super::error::ConfigError;
 use super::game::GameConfig;
-use super::global::{ExecutionMode, GlobalConfig, HookConfig, OverlayPolicy};
+use super::global::{ExecutionMode, GameTypeSetting, GlobalConfig, HookConfig, OverlayPolicy};
 use super::{get_config_path, get_game_config_path};
 use crate::shim::resolution::ResolutionRule;
 use std::collections::HashMap;
@@ -20,11 +20,17 @@ pub struct MergedConfig {
     /// Execution mode (native, proton, auto)
     pub mode: ExecutionMode,
 
+    /// Whether launches are VR launches
+    pub game_type: GameTypeSetting,
+
     /// Proton version to use
     pub proton: Option<String>,
 
     /// Pre-command to prepend
     pub pre_command: Option<String>,
+
+    /// Pre-command for a VR launch, when `vr.pre_command` is configured
+    pub vr_pre_command: Option<String>,
 
     /// Environment variables to set on the process we exec
     pub env: HashMap<String, String>,
@@ -128,15 +134,17 @@ impl MergedConfig {
         inner_env.extend(game.inner_env);
 
         // Handle pre_command with "inherit" keyword
-        let pre_command = match &game.pre_command {
-            Some(cmd) if cmd.contains("inherit") => {
-                // Replace "inherit" with global pre_command
-                let global_pre = global.pre_command.as_deref().unwrap_or("");
-                Some(cmd.replace("inherit", global_pre).trim().to_string())
-            }
-            Some(cmd) => Some(cmd.clone()),
-            None => global.pre_command.clone(),
+        let pre_command = inherit(game.pre_command.as_deref(), global.pre_command.as_deref());
+        // A gamescope session that skips the flat pre_command skips it here too
+        let (vr_base, vr_own) = if is_gamescope && global.gamescope.skip_pre_command {
+            (global.gamescope.pre_command.as_deref(), None)
+        } else {
+            (global.pre_command.as_deref(), game.pre_command.as_deref())
         };
+        let vr_pre_command = global.vr.pre_command.as_deref().and_then(|vr| {
+            let vr = inherit(Some(vr), vr_base);
+            inherit(vr_own, vr.as_deref())
+        });
 
         // Merge hooks (game overrides global)
         let pre_launch_hook = game.hooks.pre_launch.or(global.hooks.pre_launch);
@@ -152,8 +160,10 @@ impl MergedConfig {
             app_id,
             name: game.name,
             mode: game.mode.unwrap_or(global.default_mode),
+            game_type: game.game_type,
             proton: game.proton.or(global.default_proton),
             pre_command,
+            vr_pre_command,
             env,
             inner_env,
             launch_args: game.launch_args,
@@ -204,6 +214,18 @@ impl MergedConfig {
     }
 }
 
+/// Resolve a pre_command against the one it overrides, which "inherit" stands for
+fn inherit(own: Option<&str>, base: Option<&str>) -> Option<String> {
+    match own {
+        Some(cmd) => Some(
+            cmd.replace("inherit", base.unwrap_or(""))
+                .trim()
+                .to_string(),
+        ),
+        None => base.map(str::to_string),
+    }
+}
+
 /// Check if running in a Gamescope session or if the wrapper script is handling gamescope
 fn is_gamescope_session() -> bool {
     // Check if we're inside a gamescope session
@@ -226,6 +248,83 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    fn vr_pre_command(global: &str, game: &str) -> Option<String> {
+        let global = toml::from_str(global).unwrap();
+        let game = toml::from_str(game).unwrap();
+        MergedConfig::merge(global, Some(game), false, None).vr_pre_command
+    }
+
+    #[test]
+    fn test_vr_pre_command_resolution() {
+        let global = "pre_command = 'g'\n[vr]\npre_command = 'pin inherit'";
+        let cases = [
+            (global, "", Some("pin g")),
+            (global, "pre_command = 'own'", Some("own")),
+            (global, "pre_command = 'own inherit'", Some("own pin g")),
+            ("[vr]\npre_command = 'pin inherit'", "", Some("pin")),
+            ("[vr]\npre_command = 'pin'", "", Some("pin")),
+            ("pre_command = 'g'", "", None),
+        ];
+        for (global, game, expected) in cases {
+            assert_eq!(
+                vr_pre_command(global, game).as_deref(),
+                expected,
+                "{global} / {game}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_vr_pre_command_leaves_out_what_a_gamescope_session_skips() {
+        let game = "pre_command = 'own inherit'";
+        let cases = [
+            ("", "", Some("pin")),
+            ("", game, Some("pin")),
+            ("[gamescope]\npre_command = 'gs'", game, Some("pin gs")),
+            (
+                "[gamescope]\nskip_pre_command = false",
+                game,
+                Some("own pin g"),
+            ),
+        ];
+        for (gamescope, game, expected) in cases {
+            let global =
+                format!("pre_command = 'g'\n[vr]\npre_command = 'pin inherit'\n{gamescope}");
+            let merged = MergedConfig::merge(
+                toml::from_str(&global).unwrap(),
+                Some(toml::from_str(game).unwrap()),
+                true,
+                None,
+            );
+            assert_eq!(
+                merged.vr_pre_command.as_deref(),
+                expected,
+                "{global} / {game}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_vr_settings_leave_the_flat_pre_command_alone() {
+        let global =
+            toml::from_str("pre_command = 'g'\n[vr]\npre_command = 'pin inherit'").unwrap();
+        let merged = MergedConfig::merge(global, None, false, None);
+        assert_eq!(merged.pre_command.as_deref(), Some("g"));
+        assert_eq!(merged.game_type, GameTypeSetting::Auto);
+    }
+
+    #[test]
+    fn test_game_type_parses_from_toml() {
+        for (value, expected) in [
+            ("auto", GameTypeSetting::Auto),
+            ("vr", GameTypeSetting::Vr),
+            ("flat", GameTypeSetting::Flat),
+        ] {
+            let game: GameConfig = toml::from_str(&format!("game_type = '{value}'")).unwrap();
+            assert_eq!(game.game_type, expected);
+        }
     }
 
     #[test]

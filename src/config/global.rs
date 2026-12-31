@@ -46,6 +46,10 @@ pub struct GlobalConfig {
     #[serde(default)]
     pub stream: StreamConfig,
 
+    /// How VR launches differ from flat ones
+    #[serde(default)]
+    pub vr: VrConfig,
+
     /// Arguments to append to the game command
     #[serde(default)]
     pub game_args: Option<String>,
@@ -132,6 +136,28 @@ impl Default for GamescopeConfig {
 
 fn default_enabled() -> bool {
     true
+}
+
+/// Whether a game's launches are VR launches
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum GameTypeSetting {
+    /// Worked out for each launch from what Steam knows about the game
+    #[default]
+    Auto,
+    /// Always a VR launch
+    Vr,
+    /// Never a VR launch
+    Flat,
+}
+
+/// Launch behaviour for VR games
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct VrConfig {
+    /// Pre-command for VR launches, in place of the global one
+    /// Use "inherit" to include the global pre_command
+    #[serde(default)]
+    pub pre_command: Option<String>,
 }
 
 /// Launch behaviour while a Remote Play client is streaming

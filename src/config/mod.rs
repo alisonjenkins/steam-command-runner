@@ -6,8 +6,8 @@ mod merged;
 pub use error::ConfigError;
 pub use game::GameConfig;
 pub use global::{
-    ExecutionMode, GamescopeConfig, GlobalConfig, HookConfig, HooksConfig, OverlayPolicy,
-    StreamConfig,
+    ExecutionMode, GameTypeSetting, GamescopeConfig, GlobalConfig, HookConfig, HooksConfig,
+    OverlayPolicy, StreamConfig, VrConfig,
 };
 pub use merged::MergedConfig;
 

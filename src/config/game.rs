@@ -1,4 +1,4 @@
-use super::global::{ExecutionMode, HooksConfig, OverlayPolicy};
+use super::global::{ExecutionMode, GameTypeSetting, HooksConfig, OverlayPolicy};
 use crate::shim::resolution::ResolutionRule;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -13,6 +13,10 @@ pub struct GameConfig {
     /// Override execution mode for this game
     #[serde(default)]
     pub mode: Option<ExecutionMode>,
+
+    /// Whether this game's launches are VR launches (default: auto)
+    #[serde(default)]
+    pub game_type: GameTypeSetting,
 
     /// Specific Proton version (overrides global default)
     #[serde(default)]
