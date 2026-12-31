@@ -1,5 +1,6 @@
+use super::launch_entry::launched_as;
 use crate::config::{GameTypeSetting, MergedConfig};
-use crate::steam::vr_app_ids;
+use crate::steam::{app_info, vr_app_ids};
 use std::collections::HashSet;
 use std::env;
 use std::fs;
@@ -30,9 +31,19 @@ impl Decision {
     }
 }
 
+/// What Steam's cached metadata says about a launch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Metadata {
+    pub vr_only: bool,
+    /// The kind of launch entry the command came from, when it can be told.
+    pub launched_as: Option<GameType>,
+}
+
 /// What `auto` goes by.
 #[derive(Debug, Clone)]
 pub struct Signals {
+    /// What Steam's metadata says about the launch, or why it says nothing.
+    pub metadata: Result<Metadata, String>,
     /// The game was asked to run flat with `-vrmode none`.
     pub flat_requested: bool,
     /// Whether Steam lists the game as a VR title, or why that is unknown.
@@ -44,14 +55,21 @@ pub struct Signals {
 
 impl Signals {
     fn read(app_id: Option<u32>, command: &[String]) -> Self {
+        let app_id = app_id.ok_or_else(|| "no SteamAppId in the environment".to_string());
         Self {
+            metadata: app_id
+                .clone()
+                .and_then(|id| app_info(id).map_err(|e| e.to_string()))
+                .map(|info| Metadata {
+                    vr_only: info.vr_only,
+                    launched_as: launched_as(&info.launch, command),
+                }),
             flat_requested: requests_flat(command),
-            listed_as_vr: match app_id {
-                Some(id) => vr_app_ids()
+            listed_as_vr: app_id.and_then(|id| {
+                vr_app_ids()
                     .map(|ids| ids.contains(&id))
-                    .map_err(|e| e.to_string()),
-                None => Err("no SteamAppId in the environment".to_string()),
-            },
+                    .map_err(|e| e.to_string())
+            }),
             steamvr_running: steamvr_running(Path::new("/proc")),
             remote_play: env::var("SteamStreaming").is_ok_and(|v| v == "1"),
         }
@@ -67,14 +85,34 @@ pub fn detect(config: Option<&MergedConfig>, app_id: Option<u32>, command: &[Str
     }
 }
 
-/// `auto`: a VR launch needs a VR title and a running SteamVR.
+/// `auto`: Steam's metadata decides where it can, and otherwise a VR launch
+/// needs a VR title and a running SteamVR.
 ///
 /// Anything unclear is flat, which launches the game as it always was.
 /// SteamVR is never started on a guess.
 fn decide(signals: &Signals) -> Decision {
+    let metadata = signals.metadata.as_ref().ok();
+    let launched_as = metadata.and_then(|m| m.launched_as);
+    if metadata.is_some_and(|m| m.vr_only) {
+        return Decision::new(GameType::Vr, "it only runs in VR");
+    }
     if signals.flat_requested {
         return Decision::new(GameType::Flat, "-vrmode none in the command");
     }
+    if launched_as == Some(GameType::Flat) {
+        return Decision::new(GameType::Flat, "started from a flat launch entry");
+    }
+    if launched_as == Some(GameType::Vr) && !signals.remote_play {
+        return Decision::new(GameType::Vr, "started from a VR launch entry");
+    }
+    let mut decision = decide_from_steamvr(signals);
+    if let Err(e) = &signals.metadata {
+        decision.reason += &format!("; Steam's metadata is unknown: {e}");
+    }
+    decision
+}
+
+fn decide_from_steamvr(signals: &Signals) -> Decision {
     match &signals.listed_as_vr {
         Err(e) => return Decision::new(GameType::Flat, format!("VR titles unknown: {e}")),
         Ok(false) => return Decision::new(GameType::Flat, "not in Steam's list of VR titles"),
@@ -113,12 +151,83 @@ fn steamvr_running(proc: &Path) -> bool {
 mod tests {
     use super::*;
 
+    fn metadata(vr_only: bool, launched_as: Option<GameType>) -> Result<Metadata, String> {
+        Ok(Metadata {
+            vr_only,
+            launched_as,
+        })
+    }
+
+    /// Nothing but Steam's metadata points at VR.
+    fn flat_launch() -> Signals {
+        Signals {
+            listed_as_vr: Err("could not read x".to_string()),
+            steamvr_running: false,
+            ..vr_launch()
+        }
+    }
+
     fn vr_launch() -> Signals {
         Signals {
+            metadata: metadata(false, None),
             flat_requested: false,
             listed_as_vr: Ok(true),
             steamvr_running: true,
             remote_play: false,
+        }
+    }
+
+    #[test]
+    fn metadata_decides_before_steamvr_does() {
+        let vr = Some(GameType::Vr);
+        let flat = Some(GameType::Flat);
+        let with = |metadata, signals: Signals| Signals {
+            metadata,
+            ..signals
+        };
+        let streamed = |signals: Signals| Signals {
+            remote_play: true,
+            ..signals
+        };
+        let cases = [
+            (
+                with(metadata(true, None), streamed(flat_launch())),
+                GameType::Vr,
+                "only runs in VR",
+            ),
+            (
+                with(metadata(false, vr), flat_launch()),
+                GameType::Vr,
+                "VR launch entry",
+            ),
+            (
+                with(metadata(false, vr), streamed(vr_launch())),
+                GameType::Flat,
+                "Remote Play",
+            ),
+            (
+                with(metadata(false, flat), vr_launch()),
+                GameType::Flat,
+                "flat launch entry",
+            ),
+            (
+                Signals {
+                    flat_requested: true,
+                    ..with(metadata(false, vr), vr_launch())
+                },
+                GameType::Flat,
+                "-vrmode none",
+            ),
+            (
+                with(Err("bad shard".to_string()), vr_launch()),
+                GameType::Vr,
+                "SteamVR is running; Steam's metadata is unknown: bad shard",
+            ),
+        ];
+        for (signals, game_type, reason) in cases {
+            let decision = decide(&signals);
+            assert_eq!(decision.game_type, game_type, "{signals:?}");
+            assert!(decision.reason.contains(reason), "{}", decision.reason);
         }
     }
 

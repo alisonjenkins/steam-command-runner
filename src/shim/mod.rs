@@ -1,6 +1,7 @@
 pub mod game_type;
 pub mod gamescope;
 pub mod launch;
+pub mod launch_entry;
 pub mod resolution;
 pub mod stream_target;
 

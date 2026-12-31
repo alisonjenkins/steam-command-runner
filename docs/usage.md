@@ -154,22 +154,24 @@ a VR launch. In a gamescope session with `skip_pre_command` on, the VR one still
 runs, but the global and per-game ones are left out, and `inherit` is the
 `pre_command` under `[gamescope]`.
 
-By default a launch counts as VR when Steam lists the game as a VR title,
-SteamVR is already running, the launch is not from Remote Play, and the command
-does not contain `-vrmode none`. To decide it yourself, set this in
-`games/<AppID>.toml`:
+This is worked out for each launch, from what Steam knows about the game:
+
+- A game that only runs in VR counts as VR.
+- A game with both modes goes by the launch option you picked in Steam.
+- Where that does not tell, as with VRChat, it counts as VR if SteamVR is
+  already running and the launch is not from Remote Play.
+
+`-vrmode none` in the command makes a game with both modes flat. To decide it
+yourself, set this in `games/<AppID>.toml`:
 
 ```toml
 game_type = "vr"     # or "flat"; the default is "auto"
 ```
 
-Set `"vr"` for a game that only runs in VR, so that it counts as VR even when
-SteamVR is not up yet.
-
 The shim log says which it was, and why:
 
 ```
-2026-12-31T10:15:35Z app 615120: VR game (game_type is set)
+2026-12-31T10:15:35Z app 615120: VR game (it only runs in VR)
 2026-12-31T10:15:35Z app 615120: launching without gamescope for VR
 ```
 
